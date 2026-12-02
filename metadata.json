@@ -1,0 +1,6 @@
+{
+  "name": "Christmas Youth Celebration Photo Bingo",
+  "description": "Mobile-friendly 35-slot Christmas Youth Celebration Photo Bingo game for December 5, 2026 with Google Drive photo storage, milestone badges, instant BINGO card PNG export, and live winner verification rankings.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
