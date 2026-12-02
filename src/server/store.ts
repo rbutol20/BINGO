@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
@@ -44,8 +45,13 @@ interface EventStoreData {
   players: Record<string, StoredPlayer>;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const STORE_PATH = path.resolve(DATA_DIR, 'event-store.json');
+const PRIMARY_DATA_DIR = path.resolve(process.cwd(), 'data');
+const FALLBACK_DATA_DIR = path.resolve(os.tmpdir(), 'youth-photo-bingo-data');
+let activeDataDir = PRIMARY_DATA_DIR;
+
+function getStorePath(dir: string): string {
+  return path.resolve(dir, 'event-store.json');
+}
 
 const DRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{10,120}$/;
 
@@ -124,40 +130,55 @@ export function derivePlayerId(permissionId: string | undefined, email: string):
 async function ensureLoaded(): Promise<EventStoreData> {
   if (cachedStore) return cachedStore;
 
-  try {
-    const raw = await fs.readFile(STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<EventStoreData>;
-    cachedStore = {
-      version: 1,
-      eventConfig: {
-        ...DEFAULT_STORE.eventConfig,
-        ...(parsed.eventConfig ?? {}),
-      },
-      players: parsed.players && typeof parsed.players === 'object' ? parsed.players : {},
-    };
-  } catch {
-    cachedStore = {
-      version: 1,
-      eventConfig: { ...DEFAULT_STORE.eventConfig },
-      players: {},
-    };
+  for (const dir of [activeDataDir, FALLBACK_DATA_DIR]) {
+    try {
+      const raw = await fs.readFile(getStorePath(dir), 'utf8');
+      const parsed = JSON.parse(raw) as Partial<EventStoreData>;
+      activeDataDir = dir;
+      cachedStore = {
+        version: 1,
+        eventConfig: {
+          ...DEFAULT_STORE.eventConfig,
+          ...(parsed.eventConfig ?? {}),
+        },
+        players: parsed.players && typeof parsed.players === 'object' ? parsed.players : {},
+      };
+      return cachedStore;
+    } catch {
+      // try next path or initialize fresh store
+    }
   }
+
+  cachedStore = {
+    version: 1,
+    eventConfig: { ...DEFAULT_STORE.eventConfig },
+    players: {},
+  };
 
   return cachedStore;
 }
 
+async function writeAtomicToDir(dir: string, store: EventStoreData): Promise<void> {
+  await fs.mkdir(dir, { recursive: true });
+  const tmpPath = path.resolve(
+    dir,
+    `event-store.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
+  );
+  if (!tmpPath.startsWith(dir + path.sep)) {
+    throw new Error('Invalid store path');
+  }
+  await fs.writeFile(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+  await fs.rename(tmpPath, getStorePath(dir));
+}
+
 async function persistStore(store: EventStoreData): Promise<void> {
   writeQueue = writeQueue.then(async () => {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const tmpPath = path.resolve(
-      DATA_DIR,
-      `event-store.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
-    );
-    if (!tmpPath.startsWith(DATA_DIR + path.sep)) {
-      throw new Error('Invalid store path');
+    try {
+      await writeAtomicToDir(activeDataDir, store);
+    } catch {
+      activeDataDir = FALLBACK_DATA_DIR;
+      await writeAtomicToDir(activeDataDir, store);
     }
-    await fs.writeFile(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-    await fs.rename(tmpPath, STORE_PATH);
   });
   await writeQueue;
 }

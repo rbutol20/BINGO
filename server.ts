@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import multer from 'multer';
+import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import {
   BINGO_EVENT_ID,
   BINGO_TOTAL_SLOTS,
@@ -40,7 +40,11 @@ import {
 } from './src/server/driveService.ts';
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PROD = process.env.NODE_ENV === 'production';
+const DIST_DIR = path.resolve(process.cwd(), 'dist');
+const IS_PROD =
+  process.env.NODE_ENV === 'production' ||
+  (process.env.APP_DEV !== 'true' &&
+    fs.existsSync(path.resolve(DIST_DIR, 'index.html')));
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -121,6 +125,10 @@ async function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
 
   // =========================================================================
   // 1. Player Google Drive Sync
@@ -671,12 +679,12 @@ async function createApp() {
   // 7. Vite Dev Middleware / Production Static Serving
   // =========================================================================
   if (IS_PROD) {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(DIST_DIR));
     app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(distDir, 'index.html'));
+      res.sendFile(path.resolve(DIST_DIR, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
